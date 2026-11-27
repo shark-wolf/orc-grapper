@@ -1,0 +1,39 @@
+# ========== 项目敏感配置与运行产物（防密钥与 IP 泄露） ==========
+config.json
+oracle-a1-grab.log
+oracle-a1-result.txt
+*.log
+*.pem
+*.key
+*.pub
+
+# ========== Python 与虚拟环境 ==========
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# ========== Nuitka / PyInstaller 打包产物 ==========
+build/
+dist/
+*.build/
+*.dist/
+*.onefile-build/
+*.exe
+*.spec
+
+# ========== 编辑器与系统文件 ==========
+.idea/
+.vscode/
+.zed/
+*.swp
+Thumbs.db
+Desktop.ini
+.DS_Store
