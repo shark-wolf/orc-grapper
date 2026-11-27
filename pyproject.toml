@@ -8,3 +8,9 @@ dependencies = [
     "oci>=2.135.0",
     "cryptography>=43.0.0",
 ]
+[dependency-groups]
+dev = [
+    "nuitka>=2.5",
+    "ordered-set>=4.1.0",
+    "zstandard>=0.23.0",
+]
