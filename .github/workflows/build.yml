@@ -38,16 +38,61 @@ jobs:
           python-version: '3.12'
           enable-cache: true
 
+      - name: 同步运行与打包依赖
+        run: uv sync --group dev
+
       - name: 执行 Windows Nuitka 打包
         shell: pwsh
         run: |
           $mode = "${{ inputs.win_mode }}"
           if (-not $mode) { $mode = "onefile" }
-          $argsList = @('-Mode', $mode)
-          if ("${{ inputs.debug_console }}" -eq "true") {
-            $argsList += '-DebugConsole'
+          $consoleMode = if ("${{ inputs.debug_console }}" -eq "true") { "force" } else { "disable" }
+
+          $version = "1.0.0"
+          if (Test-Path "pyproject.toml") {
+            $toml = Get-Content "pyproject.toml" -Raw
+            if ($toml -match '(?m)^version\s*=\s*"([^"]+)"') {
+              $version = $Matches[1]
+            }
           }
-          .\build.ps1 @argsList
+          $winVersion = if ($version -match '^\d+\.\d+\.\d+$') { "$version.0" } else { "1.0.0.0" }
+
+          $nuitkaArgs = @(
+            '-m', 'nuitka',
+            "--mode=$mode",
+            "--windows-console-mode=$consoleMode",
+            '--enable-plugin=pyside6',
+            '--include-package-data=oci',
+            '--assume-yes-for-downloads',
+            '--output-dir=dist',
+            '--output-filename=OracleA1Grabber.exe',
+            '--product-name=Oracle A1 Grabber',
+            "--file-version=$winVersion",
+            "--product-version=$winVersion",
+            '--file-description=Oracle Cloud Always Free A1 Desktop Grabber'
+          )
+
+          if ($mode -eq 'onefile') {
+            $nuitkaArgs += '--remove-output'
+          }
+
+          if (Test-Path 'assets') {
+            Write-Host "内嵌资源目录：assets"
+            $nuitkaArgs += '--include-data-dir=assets=assets'
+          }
+
+          foreach ($ico in @('assets\icon.ico', 'icon.ico')) {
+            if (Test-Path $ico) {
+              Write-Host "应用 Windows 图标：$ico"
+              $nuitkaArgs += "--windows-icon-from-ico=$ico"
+              break
+            }
+          }
+
+          $nuitkaArgs += 'main.py'
+
+          uv run python @nuitkaArgs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: 整理 Windows 产物
         shell: pwsh
@@ -91,27 +136,33 @@ jobs:
         run: |
           VERSION=$(python3 -c "import re, pathlib; m=re.search(r'(?m)^version\s*=\s*\"([^\"]+)\"', pathlib.Path('pyproject.toml').read_text()); print(m.group(1) if m else '1.0.0')")
 
-          ICON_ARG=()
-          for candidate in icon.icns assets/icon.icns icon.png assets/icon.png; do
+          NUITKA_ARGS=(
+            -m nuitka
+            --mode=app
+            --enable-plugin=pyside6
+            --include-package-data=oci
+            --assume-yes-for-downloads
+            --remove-output
+            --output-dir=dist
+            --output-filename=OracleA1Grabber
+            --macos-app-name="Oracle A1 Grabber"
+            --macos-app-version="$VERSION"
+          )
+
+          if [ -d "assets" ]; then
+            echo "内嵌资源目录：assets"
+            NUITKA_ARGS+=(--include-data-dir=assets=assets)
+          fi
+
+          for candidate in assets/icon.icns icon.icns assets/icon.png icon.png; do
             if [ -f "$candidate" ]; then
-              ICON_ARG=("--macos-app-icon=$candidate")
-              echo "检测到应用图标：$candidate"
+              echo "应用 macOS 图标：$candidate"
+              NUITKA_ARGS+=(--macos-app-icon="$candidate")
               break
             fi
           done
 
-          uv run python -m nuitka \
-            --mode=app \
-            --enable-plugin=pyside6 \
-            --include-package-data=oci \
-            --assume-yes-for-downloads \
-            --remove-output \
-            --output-dir=dist \
-            --output-filename=OracleA1Grabber \
-            --macos-app-name="Oracle A1 Grabber" \
-            --macos-app-version="$VERSION" \
-            "${ICON_ARG[@]}" \
-            main.py
+          uv run python "${NUITKA_ARGS[@]}" main.py
 
       - name: 封装为可拖拽安装的 DMG 镜像
         shell: bash
