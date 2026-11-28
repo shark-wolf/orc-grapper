@@ -23,10 +23,15 @@ on:
 permissions:
   contents: write
 
+# 全局强制 Python 使用 UTF-8，避免英文版 Windows Runner (cp1252) 编码报错
+env:
+  PYTHONUTF8: '1'
+  PYTHONIOENCODING: 'utf-8'
+
 jobs:
   build-windows:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
 
     steps:
       - name: 拉取代码
@@ -41,10 +46,10 @@ jobs:
       - name: 同步运行与打包依赖
         run: uv sync --group dev
 
-      - name: 裁剪未使用的 OCI 服务模块（大幅加速编译）
+      - name: 裁剪未使用的 OCI 服务模块
         run: |
-          uv run python scripts/trim_oci.py
-          uv run python -c "import oci; from app.oci_service import OciService; print('OCI 裁剪校验通过')"
+          uv run --no-sync python scripts/trim_oci.py
+          uv run --no-sync python -c "import oci; from app.oci_service import OciService; print('OCI trim check passed')"
 
       - name: 执行 Windows Nuitka 打包
         shell: pwsh
@@ -55,7 +60,7 @@ jobs:
 
           $version = "1.0.0"
           if (Test-Path "pyproject.toml") {
-            $toml = Get-Content "pyproject.toml" -Raw
+            $toml = Get-Content "pyproject.toml" -Raw -Encoding UTF8
             if ($toml -match '(?m)^version\s*=\s*"([^"]+)"') {
               $version = $Matches[1]
             }
@@ -82,13 +87,13 @@ jobs:
           }
 
           if (Test-Path 'assets') {
-            Write-Host "内嵌资源目录：assets"
+            Write-Host "Include assets directory: assets"
             $nuitkaArgs += '--include-data-dir=assets=assets'
           }
 
           foreach ($ico in @('assets\icon.ico', 'icon.ico')) {
             if (Test-Path $ico) {
-              Write-Host "应用 Windows 图标：$ico"
+              Write-Host "Use Windows icon: $ico"
               $nuitkaArgs += "--windows-icon-from-ico=$ico"
               break
             }
@@ -96,7 +101,7 @@ jobs:
 
           $nuitkaArgs += 'main.py'
 
-          uv run python @nuitkaArgs
+          uv run --no-sync python @nuitkaArgs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: 整理 Windows 产物
@@ -121,7 +126,7 @@ jobs:
 
   build-macos:
     runs-on: macos-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
 
     steps:
       - name: 拉取代码
@@ -134,17 +139,20 @@ jobs:
           enable-cache: true
 
       - name: 同步运行与打包依赖
-        run: uv sync --group dev
-
-      - name: 裁剪未使用的 OCI 服务模块（大幅加速编译）
         run: |
-          uv run python scripts/trim_oci.py
-          uv run python -c "import oci; from app.oci_service import OciService; print('OCI 裁剪校验通过')"
+          uv sync --group dev
+          # 在同一虚拟环境中安装 imageio 用于 PNG -> ICNS 转换，配合 --no-sync 避免绕过 OCI 裁剪
+          uv pip install imageio
+
+      - name: 裁剪未使用的 OCI 服务模块
+        run: |
+          uv run --no-sync python scripts/trim_oci.py
+          uv run --no-sync python -c "import oci; from app.oci_service import OciService; print('OCI trim check passed')"
 
       - name: 执行 macOS Nuitka 打包（.app）
         shell: bash
         run: |
-          VERSION=$(python3 -c "import re, pathlib; m=re.search(r'(?m)^version\s*=\s*\"([^\"]+)\"', pathlib.Path('pyproject.toml').read_text()); print(m.group(1) if m else '1.0.0')")
+          VERSION=$(uv run --no-sync python -c "import re, pathlib; m=re.search(r'(?m)^version\s*=\s*\"([^\"]+)\"', pathlib.Path('pyproject.toml').read_text(encoding='utf-8')); print(m.group(1) if m else '1.0.0')")
 
           NUITKA_ARGS=(
             -m nuitka
@@ -160,26 +168,26 @@ jobs:
           )
 
           if [ -d "assets" ]; then
-            echo "内嵌资源目录：assets"
+            echo "Include assets directory: assets"
             NUITKA_ARGS+=(--include-data-dir=assets=assets)
           fi
 
           for candidate in assets/icon.icns icon.icns assets/icon.png icon.png; do
             if [ -f "$candidate" ]; then
-              echo "应用 macOS 图标：$candidate"
+              echo "Use macOS icon: $candidate"
               NUITKA_ARGS+=(--macos-app-icon="$candidate")
               break
             fi
           done
 
-          uv run python "${NUITKA_ARGS[@]}" main.py
+          uv run --no-sync python "${NUITKA_ARGS[@]}" main.py
 
       - name: 封装为可拖拽安装的 DMG 镜像
         shell: bash
         run: |
           APP_PATH=$(find dist -maxdepth 1 -name "*.app" | head -n 1)
           if [ -z "$APP_PATH" ]; then
-            echo "未找到 Nuitka 生成的 .app 包"
+            echo "No .app bundle found under dist/"
             ls -la dist
             exit 1
           fi

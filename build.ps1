@@ -1,9 +1,10 @@
-﻿# build.ps1 — Oracle A1 Grabber Windows Nuitka 一键打包脚本
+﻿# build.ps1 — Oracle A1 Grabber Windows Nuitka 一键打包脚本（含 OCI 裁剪提速）
 # 用法：
-#   .\build.ps1                  默认打包为单个独立 exe（隐藏控制台黑框）
+#   .\build.ps1                  默认打包为单个独立 exe（自动裁剪 OCI、隐藏控制台黑框）
 #   .\build.ps1 -DebugConsole    保留控制台黑框，方便排查运行报错
 #   .\build.ps1 -Mode standalone 打包为文件夹版本（启动更快，适合调试缺文件问题）
 #   .\build.ps1 -Clean           打包前先清空 dist 目录
+#   .\build.ps1 -SkipTrim        跳过 OCI 模块裁剪（编译耗时较长）
 
 [CmdletBinding()]
 param(
@@ -12,11 +13,17 @@ param(
     [switch]$DebugConsole,
     [switch]$Clean,
     [switch]$KeepBuild,
+    [switch]$SkipTrim,
     [string]$Icon = ''
 )
 
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
+
+# 强制 Python 全程走 UTF-8，避免 Windows 控制台编码报错
+$env:PYTHONUTF8 = '1'
+$env:PYTHONIOENCODING = 'utf-8'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
 # 1. 环境检查与依赖同步
 if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
@@ -29,15 +36,26 @@ if (-not (Test-Path 'main.py')) {
     exit 1
 }
 
-Write-Host "[1/3] 同步运行与打包依赖..." -ForegroundColor Cyan
+Write-Host "[1/4] 同步运行与打包依赖..." -ForegroundColor Cyan
 uv sync --group dev
-if (Test-Path 'scripts\trim_oci.py') {
-    uv run python scripts\trim_oci.py
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-}
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-# 2. 自动读取版本号与可选图标
+# 2. 裁剪未使用的 OCI 服务模块（大幅缩短 Nuitka 编译耗时并减小体积）
+$trimScript = Join-Path $PSScriptRoot 'scripts\trim_oci.py'
+if ($SkipTrim) {
+    Write-Host "[2/4] 已指定 -SkipTrim，跳过 OCI 模块裁剪。" -ForegroundColor Yellow
+} elseif (Test-Path $trimScript) {
+    Write-Host "[2/4] 裁剪未使用的 OCI 服务模块..." -ForegroundColor Cyan
+    uv run --no-sync python $trimScript
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+    uv run --no-sync python -c "import oci; from app.oci_service import OciService; print('OCI trim check passed')"
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+} else {
+    Write-Host "[2/4] 未找到 scripts\trim_oci.py，跳过裁剪（编译耗时会明显增加）。" -ForegroundColor Yellow
+}
+
+# 3. 自动读取版本号、图标并组装 Nuitka 参数
 $version = '1.0.0'
 if (Test-Path 'pyproject.toml') {
     $tomlText = Get-Content 'pyproject.toml' -Raw -Encoding UTF8
@@ -61,7 +79,6 @@ if ($Clean -and (Test-Path $outputDir)) {
     Remove-Item $outputDir -Recurse -Force
 }
 
-# 3. 组装 Nuitka 编译参数
 $exeName = 'OracleA1Grabber.exe'
 $consoleMode = if ($DebugConsole) { 'force' } else { 'disable' }
 
@@ -96,10 +113,10 @@ if ($Icon -and (Test-Path $Icon)) {
 
 $nuitkaArgs += 'main.py'
 
-Write-Host "[2/3] 开始 Nuitka 编译（模式：$Mode，控制台：$consoleMode，版本：$version）..." -ForegroundColor Cyan
+Write-Host "[3/4] 开始 Nuitka 编译（模式：$Mode，控制台：$consoleMode，版本：$version）..." -ForegroundColor Cyan
 $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
 
-uv run python @nuitkaArgs
+uv run --no-sync python @nuitkaArgs
 $exitCode = $LASTEXITCODE
 $stopwatch.Stop()
 
@@ -109,7 +126,7 @@ if ($exitCode -ne 0) {
 }
 
 # 4. 输出产物信息
-Write-Host "[3/3] 打包完成！总耗时 $([Math]::Round($stopwatch.Elapsed.TotalSeconds, 1)) 秒。" -ForegroundColor Green
+Write-Host "[4/4] 打包完成！总耗时 $([Math]::Round($stopwatch.Elapsed.TotalSeconds, 1)) 秒。" -ForegroundColor Green
 
 if ($Mode -eq 'onefile') {
     $targetExe = Join-Path $outputDir $exeName
