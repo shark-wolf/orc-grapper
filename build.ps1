@@ -31,6 +31,10 @@ if (-not (Test-Path 'main.py')) {
 
 Write-Host "[1/3] 同步运行与打包依赖..." -ForegroundColor Cyan
 uv sync --group dev
+if (Test-Path 'scripts\trim_oci.py') {
+    uv run python scripts\trim_oci.py
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 # 2. 自动读取版本号与可选图标
