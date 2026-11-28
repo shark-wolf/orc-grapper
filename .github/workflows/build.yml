@@ -32,6 +32,8 @@ jobs:
   build-windows:
     runs-on: windows-latest
     timeout-minutes: 45
+    env:
+      NUITKA_CACHE_DIR: ${{ runner.temp }}\nuitka-cache
 
     steps:
       - name: 拉取代码
@@ -42,6 +44,14 @@ jobs:
         with:
           python-version: '3.12'
           enable-cache: true
+
+      - name: 缓存 Nuitka 下载与编译结果
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.NUITKA_CACHE_DIR }}
+          key: nuitka-${{ runner.os }}-${{ runner.arch }}-py3.12-${{ hashFiles('uv.lock', 'pyproject.toml', 'scripts/trim_oci.py') }}
+          restore-keys: |
+            nuitka-${{ runner.os }}-${{ runner.arch }}-py3.12-
 
       - name: 同步运行与打包依赖
         run: uv sync --group dev
@@ -71,6 +81,7 @@ jobs:
             '-m', 'nuitka',
             "--mode=$mode",
             "--windows-console-mode=$consoleMode",
+            '--lto=no',
             '--enable-plugin=pyside6',
             '--include-package-data=oci',
             '--assume-yes-for-downloads',
@@ -127,6 +138,8 @@ jobs:
   build-macos:
     runs-on: macos-latest
     timeout-minutes: 45
+    env:
+      NUITKA_CACHE_DIR: ${{ runner.temp }}/nuitka-cache
 
     steps:
       - name: 拉取代码
@@ -137,6 +150,14 @@ jobs:
         with:
           python-version: '3.12'
           enable-cache: true
+
+      - name: 缓存 Nuitka 下载与编译结果
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.NUITKA_CACHE_DIR }}
+          key: nuitka-${{ runner.os }}-${{ runner.arch }}-py3.12-${{ hashFiles('uv.lock', 'pyproject.toml', 'scripts/trim_oci.py') }}
+          restore-keys: |
+            nuitka-${{ runner.os }}-${{ runner.arch }}-py3.12-
 
       - name: 同步运行与打包依赖
         run: |
@@ -157,6 +178,7 @@ jobs:
           NUITKA_ARGS=(
             -m nuitka
             --mode=app
+            --lto=no
             --enable-plugin=pyside6
             --include-package-data=oci
             --assume-yes-for-downloads
