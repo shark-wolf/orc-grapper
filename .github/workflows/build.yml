@@ -32,8 +32,6 @@ jobs:
   build-windows:
     runs-on: windows-latest
     timeout-minutes: 45
-    env:
-      NUITKA_CACHE_DIR: ${{ runner.temp }}\nuitka-cache
 
     steps:
       - name: 拉取代码
@@ -48,7 +46,7 @@ jobs:
       - name: 缓存 Nuitka 下载与编译结果
         uses: actions/cache@v4
         with:
-          path: ${{ env.NUITKA_CACHE_DIR }}
+          path: ${{ runner.temp }}\nuitka-cache
           key: nuitka-${{ runner.os }}-${{ runner.arch }}-py3.12-${{ hashFiles('uv.lock', 'pyproject.toml', 'scripts/trim_oci.py') }}
           restore-keys: |
             nuitka-${{ runner.os }}-${{ runner.arch }}-py3.12-
@@ -63,6 +61,8 @@ jobs:
 
       - name: 执行 Windows Nuitka 打包
         shell: pwsh
+        env:
+          NUITKA_CACHE_DIR: ${{ runner.temp }}\nuitka-cache
         run: |
           $mode = "${{ inputs.win_mode }}"
           if (-not $mode) { $mode = "onefile" }
@@ -138,8 +138,6 @@ jobs:
   build-macos:
     runs-on: macos-latest
     timeout-minutes: 45
-    env:
-      NUITKA_CACHE_DIR: ${{ runner.temp }}/nuitka-cache
 
     steps:
       - name: 拉取代码
@@ -154,7 +152,7 @@ jobs:
       - name: 缓存 Nuitka 下载与编译结果
         uses: actions/cache@v4
         with:
-          path: ${{ env.NUITKA_CACHE_DIR }}
+          path: ${{ runner.temp }}/nuitka-cache
           key: nuitka-${{ runner.os }}-${{ runner.arch }}-py3.12-${{ hashFiles('uv.lock', 'pyproject.toml', 'scripts/trim_oci.py') }}
           restore-keys: |
             nuitka-${{ runner.os }}-${{ runner.arch }}-py3.12-
@@ -172,6 +170,8 @@ jobs:
 
       - name: 执行 macOS Nuitka 打包（.app）
         shell: bash
+        env:
+          NUITKA_CACHE_DIR: ${{ runner.temp }}/nuitka-cache
         run: |
           VERSION=$(uv run --no-sync python -c "import re, pathlib; m=re.search(r'(?m)^version\s*=\s*\"([^\"]+)\"', pathlib.Path('pyproject.toml').read_text(encoding='utf-8')); print(m.group(1) if m else '1.0.0')")
 
