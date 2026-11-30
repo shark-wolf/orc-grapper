@@ -4,7 +4,7 @@ import pathlib
 import shutil
 import sys
 
-KEEP_SERVICES = {"core", "identity", "work_requests"}
+KEEP_SERVICES = {"core", "identity", "work_requests", "dns", "object_storage"}
 
 
 class OciInitTrimmer(ast.NodeTransformer):
