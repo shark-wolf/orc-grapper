@@ -1,20 +1,20 @@
 name: Build Desktop App (Windows & macOS)
 
 on:
-  # 推送形如 v1.0.0 的标签时，自动构建双端并发布 GitHub Release
+  # 推送形如 v1.0.0 的标签时，自动按下方 DEFAULT_MODE 构建双端并发布 GitHub Release
   push:
     tags:
       - 'v*'
-  # 在 GitHub Actions 页面随时手动触发
+  # 在 GitHub Actions 页面随时手动触发并自由选择打包模式
   workflow_dispatch:
     inputs:
-      win_mode:
-        description: 'Windows 打包模式'
+      mode:
+        description: '统一打包模式（standalone=双端ZIP；onefile=EXE+DMG）'
         type: choice
         default: 'standalone'
         options:
-          - onefile
           - standalone
+          - onefile
       debug_console:
         description: 'Windows 保留控制台黑框（排查报错时勾选）'
         type: boolean
@@ -23,10 +23,11 @@ on:
 permissions:
   contents: write
 
-# 全局强制 Python 使用 UTF-8，避免英文版 Windows Runner (cp1252) 编码报错
+# 全局强制 Python 使用 UTF-8，并集中控制打 Tag 发版时的默认打包模式
 env:
   PYTHONUTF8: '1'
   PYTHONIOENCODING: 'utf-8'
+  DEFAULT_MODE: 'standalone'
 
 jobs:
   build-windows:
@@ -64,9 +65,10 @@ jobs:
         env:
           NUITKA_CACHE_DIR: ${{ runner.temp }}\nuitka-cache
         run: |
-          $mode = "${{ inputs.win_mode }}"
-          if (-not $mode) { $mode = "onefile" }
+          $mode = "${{ inputs.mode }}"
+          if (-not $mode) { $mode = $env:DEFAULT_MODE }
           $consoleMode = if ("${{ inputs.debug_console }}" -eq "true") { "force" } else { "disable" }
+          Write-Host "Windows build mode: $mode"
 
           $version = "1.0.0"
           if (Test-Path "pyproject.toml") {
@@ -115,17 +117,27 @@ jobs:
           uv run --no-sync python @nuitkaArgs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: 整理 Windows 产物
+      - name: 整理 Windows 产物（standalone=ZIP / onefile=EXE）
         shell: pwsh
         run: |
-          $mode = "${{ inputs.win_mode }}"
-          if (-not $mode) { $mode = "onefile" }
+          $mode = "${{ inputs.mode }}"
+          if (-not $mode) { $mode = $env:DEFAULT_MODE }
+
+          Remove-Item -Path pkg_stage, release -Recurse -Force -ErrorAction SilentlyContinue
           New-Item -ItemType Directory -Path release -Force | Out-Null
 
           if ($mode -eq "onefile") {
             Copy-Item "dist\OracleA1Grabber.exe" "release\OracleA1Grabber-windows-x64.exe"
           } else {
-            Compress-Archive -Path "dist\main.dist\*" -DestinationPath "release\OracleA1Grabber-windows-x64.zip" -Force
+            $distDir = Get-ChildItem -Path "dist" -Directory -Filter "*.dist" | Select-Object -First 1
+            if (-not $distDir) {
+              Write-Error "No *.dist directory found under dist/"
+              Get-ChildItem -Path "dist"
+              exit 1
+            }
+            New-Item -ItemType Directory -Path pkg_stage -Force | Out-Null
+            Copy-Item -Path $distDir.FullName -Destination "pkg_stage\OracleA1Grabber" -Recurse
+            Compress-Archive -Path "pkg_stage\OracleA1Grabber" -DestinationPath "release\OracleA1Grabber-windows-x64.zip" -Force
           }
 
       - name: 上传 Windows 构建产物
@@ -160,7 +172,6 @@ jobs:
       - name: 同步运行与打包依赖
         run: |
           uv sync --group dev
-          # 在同一虚拟环境中安装 imageio 用于 PNG -> ICNS 转换，配合 --no-sync 避免绕过 OCI 裁剪
           uv pip install imageio
 
       - name: 裁剪未使用的 OCI 服务模块
@@ -204,9 +215,15 @@ jobs:
 
           uv run --no-sync python "${NUITKA_ARGS[@]}" main.py
 
-      - name: 封装为可拖拽安装的 DMG 镜像
+      - name: 整理 macOS 产物（standalone=ZIP / onefile=DMG）
         shell: bash
         run: |
+          MODE="${{ inputs.mode }}"
+          if [ -z "$MODE" ]; then
+            MODE="$DEFAULT_MODE"
+          fi
+          echo "macOS package mode: $MODE"
+
           APP_PATH=$(find dist -maxdepth 1 -name "*.app" | head -n 1)
           if [ -z "$APP_PATH" ]; then
             echo "No .app bundle found under dist/"
@@ -214,16 +231,22 @@ jobs:
             exit 1
           fi
 
-          rm -rf dmg_stage release
-          mkdir -p dmg_stage release
-          cp -R "$APP_PATH" "dmg_stage/OracleA1Grabber.app"
-          ln -s /Applications "dmg_stage/Applications"
+          rm -rf pkg_stage release
+          mkdir -p pkg_stage release
+          cp -R "$APP_PATH" "pkg_stage/OracleA1Grabber.app"
 
-          hdiutil create \
-            -volname "Oracle A1 Grabber" \
-            -srcfolder dmg_stage \
-            -ov -format UDZO \
-            "release/OracleA1Grabber-macos-arm64.dmg"
+          if [ "$MODE" = "onefile" ]; then
+            ln -s /Applications "pkg_stage/Applications"
+            hdiutil create \
+              -volname "Oracle A1 Grabber" \
+              -srcfolder pkg_stage \
+              -ov -format UDZO \
+              "release/OracleA1Grabber-macos-arm64.dmg"
+          else
+            ditto -c -k --sequesterRsrc --keepParent \
+              "pkg_stage/OracleA1Grabber.app" \
+              "release/OracleA1Grabber-macos-arm64.zip"
+          fi
 
       - name: 上传 macOS 构建产物
         uses: actions/upload-artifact@v4
@@ -233,39 +256,39 @@ jobs:
           retention-days: 14
 
   release:
-      needs: [build-windows, build-macos]
-      if: startsWith(github.ref, 'refs/tags/v')
-      runs-on: ubuntu-latest
+    needs: [build-windows, build-macos]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
 
-      steps:
-        - name: 拉取代码以提供 .git 上下文
-          uses: actions/checkout@v4
-          with:
-            fetch-depth: 0
+    steps:
+      - name: 拉取代码以提供 .git 上下文
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-        - name: 汇总双端构建产物
-          uses: actions/download-artifact@v4
-          with:
-            path: release
-            merge-multiple: true
+      - name: 汇总双端构建产物
+        uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
 
-        - name: 生成统一 SHA256 校验文件
-          shell: bash
-          run: |
-            cd release
-            sha256sum OracleA1Grabber-* > SHA256SUMS.txt
-            cat SHA256SUMS.txt
+      - name: 生成统一 SHA256 校验文件
+        shell: bash
+        run: |
+          cd release
+          sha256sum OracleA1Grabber-* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
 
-        - name: 发布或更新 GitHub Release
-          env:
-            GH_TOKEN: ${{ github.token }}
-          run: |
-            TAG="${{ github.ref_name }}"
-            if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
-              gh release upload "$TAG" release/* --repo "${{ github.repository }}" --clobber
-            else
-              gh release create "$TAG" release/* \
-                --repo "${{ github.repository }}" \
-                --title "Oracle A1 Grabber $TAG" \
-                --generate-notes
-            fi
+      - name: 发布或更新 GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ github.ref_name }}"
+          if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "$TAG" release/* --repo "${{ github.repository }}" --clobber
+          else
+            gh release create "$TAG" release/* \
+              --repo "${{ github.repository }}" \
+              --title "Oracle A1 Grabber $TAG" \
+              --generate-notes
+          fi
