@@ -11,7 +11,7 @@ on:
       win_mode:
         description: 'Windows 打包模式'
         type: choice
-        default: 'onefile'
+        default: 'standalone'
         options:
           - onefile
           - standalone
